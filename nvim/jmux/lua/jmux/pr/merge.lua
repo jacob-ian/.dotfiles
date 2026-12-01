@@ -7,7 +7,7 @@ local nilable = util.nilable
 local M = {}
 
 M.FIELDS = [[isDraft mergeable reviewDecision mergeStateStatus
-      autoMergeRequest{ enabledAt }]]
+      autoMergeRequest{ enabledAt } mergedBy{ login }]]
 
 -- Only these literal flags reach gh, so API data can't inject an argument.
 local FLAGS = { merge = "--merge", squash = "--squash", rebase = "--rebase" }

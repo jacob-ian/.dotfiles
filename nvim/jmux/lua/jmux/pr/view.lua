@@ -862,7 +862,8 @@ function M.view(opts)
             local failed = model.checks and model.checks.failed or 0
             if pr_state == "MERGED" then
               watch.clear()
-              vim.notify(("merged #%d"):format(pr.number))
+              local by = nilable(vim.tbl_get(prnode, "mergedBy", "login"))
+              vim.notify(("merged #%d by %s"):format(pr.number, by == viewer and "you" or by and ("@" .. by) or "?"))
               util.prompt_remove_workspace(function() end)
             elseif pr_state ~= "OPEN" then
               watch.clear()
