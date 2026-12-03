@@ -122,7 +122,7 @@ func pickPR(prompt, itemsCmd, refreshCmd string) (string, error) {
 			fmt.Sprintf("ctrl-r:change-prompt(refreshing… )+reload(%s)", refreshCmd),
 		},
 		Preview:       fmt.Sprintf("%s fzf pr preview {}", tmuxctl.ShellQuote(fzfutil.Self())),
-		PreviewWindow: "right:60%:wrap",
+		PreviewWindow: "right:60%:wrap:hidden",
 		Delimiter:     "\t",
 		WithNth:       "1",
 	})
