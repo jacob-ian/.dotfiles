@@ -101,3 +101,41 @@ func TestSearchBlockDecodesLiveShape(t *testing.T) {
 		t.Errorf("human PR owner = %q, want empty", got)
 	}
 }
+
+func TestMine(t *testing.T) {
+	bot := actor{Login: "g3rtrude", Typename: "Bot"}
+	assigned := func(logins ...string) prSearchNode {
+		n := prSearchNode{Author: bot}
+		for _, l := range logins {
+			n.Assignees.Nodes = append(n.Assignees.Nodes, struct {
+				Login string `json:"login"`
+			}{l})
+		}
+		return n
+	}
+	readiedBy := prSearchNode{Author: bot}
+	readiedBy.TimelineItems.Nodes = []struct {
+		Actor actor `json:"actor"`
+	}{{Actor: actor{Login: "me", Typename: "User"}}}
+
+	tests := map[string]struct {
+		node   prSearchNode
+		viewer string
+		want   bool
+	}{
+		"authored by viewer":                  {prSearchNode{Author: actor{Login: "me", Typename: "User"}}, "me", true},
+		"authored by someone else":            {prSearchNode{Author: actor{Login: "sam", Typename: "User"}}, "me", false},
+		"bot PR assigned to viewer":           {assigned("me"), "me", true},
+		"bot PR with viewer a later assignee": {assigned("sam", "me"), "me", true},
+		"bot PR assigned to someone else":     {assigned("sam"), "me", false},
+		"bot PR readied by viewer":            {readiedBy, "me", true},
+		"unknown viewer":                      {assigned(""), "", false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := tt.node.mine(tt.viewer); got != tt.want {
+				t.Errorf("mine(%q) = %v, want %v", tt.viewer, got, tt.want)
+			}
+		})
+	}
+}

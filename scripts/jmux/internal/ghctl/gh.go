@@ -3,6 +3,7 @@ package ghctl
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,6 +47,8 @@ type SearchResult struct {
 	}
 	// Owner is the human driving a bot-authored PR; "" for human authors.
 	Owner string
+	// Mine marks a PR you wrote, or a bot-authored one you drive or are assigned.
+	Mine bool
 }
 
 // Available reports whether the gh CLI is on PATH.
@@ -120,6 +123,7 @@ func HeadRef(slug string, num int) (string, error) {
 // searchMyPRsQuery aliases the three review-queue searches into one round trip.
 const searchMyPRsQuery = `
 query($reviewRequested: String!, $assigned: String!, $authored: String!) {
+  viewer { login }
   reviewRequested: search(query: $reviewRequested, type: ISSUE, first: 100) { nodes { ...prFields } }
   assigned:        search(query: $assigned,        type: ISSUE, first: 100) { nodes { ...prFields } }
   authored:        search(query: $authored,        type: ISSUE, first: 100) { nodes { ...prFields } }
@@ -127,6 +131,7 @@ query($reviewRequested: String!, $assigned: String!, $authored: String!) {
 
 const searchRepoQuery = `
 query($prs: String!) {
+  viewer { login }
   prs: search(query: $prs, type: ISSUE, first: 100) { nodes { ...prFields } }
 }` + prFieldsFragment
 
@@ -139,7 +144,7 @@ fragment prFields on PullRequest {
   baseRefName
   author { login __typename }
   repository { nameWithOwner }
-  assignees(first: 1) { nodes { login } }
+  assignees(first: 10) { nodes { login } }
   timelineItems(last: 5, itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT]) {
     nodes {
       ... on ReviewRequestedEvent { actor { login __typename } }
@@ -197,6 +202,27 @@ func (n prSearchNode) owner() string {
 	return ""
 }
 
+func (n prSearchNode) mine(viewer string) bool {
+	if viewer == "" {
+		return false
+	}
+	if n.Author.Login == viewer {
+		return true
+	}
+	if n.Author.Typename != "Bot" {
+		return false
+	}
+	if n.owner() == viewer {
+		return true
+	}
+	for _, a := range n.Assignees.Nodes {
+		if a.Login == viewer {
+			return true
+		}
+	}
+	return false
+}
+
 var (
 	gqlOnce sync.Once
 	gql     *api.GraphQLClient
@@ -240,15 +266,23 @@ func searchPRs(query string, searches map[string]string, order ...string) ([]Sea
 	for alias, q := range searches {
 		variables[alias] = q
 	}
-	resp := map[string]prSearchBlock{}
-	if err := cl.DoWithContext(ctx, query, variables, &resp); err != nil {
+	raw := map[string]json.RawMessage{}
+	if err := cl.DoWithContext(ctx, query, variables, &raw); err != nil {
 		return nil, fmt.Errorf("search PRs: %w", err)
+	}
+	var viewer actor
+	if err := json.Unmarshal(raw["viewer"], &viewer); err != nil {
+		return nil, fmt.Errorf("decoding viewer: %w", err)
 	}
 
 	seen := map[string]bool{}
 	var out []SearchResult
 	for _, alias := range order {
-		for _, n := range resp[alias].Nodes {
+		var block prSearchBlock
+		if err := json.Unmarshal(raw[alias], &block); err != nil {
+			return nil, fmt.Errorf("decoding search results: %w", err)
+		}
+		for _, n := range block.Nodes {
 			if n.Number == 0 {
 				continue
 			}
@@ -261,6 +295,7 @@ func searchPRs(query string, searches map[string]string, order ...string) ([]Sea
 			r.Number, r.Title, r.IsDraft, r.HeadRefName, r.BaseRefName = n.Number, n.Title, n.IsDraft, n.HeadRefName, n.BaseRefName
 			r.Author.Login = n.Author.Login
 			r.Owner = n.owner()
+			r.Mine = n.mine(viewer.Login)
 			r.Repository.NameWithOwner = n.Repository.NameWithOwner
 			out = append(out, r)
 		}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"jmux/internal/ghctl"
 	"jmux/internal/repo"
 	"jmux/internal/tag"
 )
@@ -192,5 +193,21 @@ func TestFindLocalRepo(t *testing.T) {
 				t.Errorf("findLocalRepo(%q) = %q, want %q", tt.slug, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFormatRowsColorsMine(t *testing.T) {
+	var mine, theirs ghctl.SearchResult
+	mine.Number, mine.Title, mine.HeadRefName, mine.BaseRefName, mine.Mine = 7, "Mine", "feat/x", "main", true
+	mine.Repository.NameWithOwner = "owner/repo"
+	theirs.Number, theirs.Title, theirs.HeadRefName, theirs.BaseRefName = 8, "Theirs", "feat/y", "main"
+	theirs.Repository.NameWithOwner = "owner/repo"
+
+	rows := formatRows([]ghctl.SearchResult{mine, theirs})
+	if want := "\x1b[32m  owner/repo#7  Mine  ·  \x1b[0m\tfeat/x\tmain"; rows[0] != want {
+		t.Errorf("mine row = %q, want %q", rows[0], want)
+	}
+	if want := "  owner/repo#8  Theirs  ·  \tfeat/y\tmain"; rows[1] != want {
+		t.Errorf("their row = %q, want %q", rows[1], want)
 	}
 }

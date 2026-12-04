@@ -125,6 +125,7 @@ func pickPR(prompt, itemsCmd, refreshCmd string) (string, error) {
 		PreviewWindow: "right:60%:wrap:hidden",
 		Delimiter:     "\t",
 		WithNth:       "1",
+		ANSI:          true,
 	})
 }
 

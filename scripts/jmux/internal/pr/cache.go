@@ -64,6 +64,10 @@ func formatRows(results []ghctl.SearchResult) []string {
 	items := make([]string, len(results))
 	for i, r := range results {
 		items[i] = formatItemsRow(rowMarker(r.Author.Login), r.Repository.NameWithOwner, r.Number, r.IsDraft, r.Title, byline(r.Author.Login, r.Owner), r.HeadRefName, r.BaseRefName)
+		if r.Mine {
+			display, hidden, _ := strings.Cut(items[i], "\t")
+			items[i] = "\x1b[32m" + display + "\x1b[0m\t" + hidden
+		}
 	}
 	return items
 }
