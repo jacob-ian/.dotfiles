@@ -301,6 +301,11 @@ func WorktreeRemove(bareRoot, path string, force bool) error {
 	return gitRun(bareRoot, args...)
 }
 
+// WorktreePrune drops admin entries whose worktree directory is gone.
+func WorktreePrune(bareRoot string) {
+	_ = gitRun(bareRoot, "worktree", "prune")
+}
+
 // RevParse resolves ref to a commit hash; false when it doesn't exist.
 func RevParse(dir, ref string) (string, bool) {
 	out, err := gitOut(dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}")

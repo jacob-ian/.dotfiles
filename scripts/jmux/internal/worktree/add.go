@@ -1,11 +1,14 @@
 package worktree
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"jmux/internal/fzfutil"
 	"jmux/internal/gitctl"
@@ -99,21 +102,47 @@ func Create(bareRoot, branch string) (string, error) {
 				createBranch = false
 			}
 		}
-		if err := gitctl.WorktreeAdd(bareRoot, worktreePath, branch, base, createBranch); err != nil {
-			flag := ""
-			if createBranch {
-				flag = " -b " + branch
+		return Guard(bareRoot, worktreePath, func() error {
+			if err := gitctl.WorktreeAdd(bareRoot, worktreePath, branch, base, createBranch); err != nil {
+				flag := ""
+				if createBranch {
+					flag = " -b " + branch
+				}
+				return fmt.Errorf("git worktree add%s: %s", flag, gitctl.CleanErr(err))
 			}
-			return fmt.Errorf("git worktree add%s: %s", flag, gitctl.CleanErr(err))
-		}
-		phase <- "copying env files…"
-		CopyEnvFiles(bareRoot, worktreePath)
-		return nil
+			phase <- "copying env files…"
+			CopyEnvFiles(bareRoot, worktreePath)
+			return nil
+		})
 	})
 	if err != nil {
 		return "", err
 	}
 	return worktreePath, nil
+}
+
+// Guard runs fn, which creates the worktree at path, and removes the worktree
+// if fn is interrupted: a later open would reuse a half-made one as finished.
+func Guard(bareRoot, path string, fn func() error) error {
+	if repo.IsDir(path) {
+		return fn()
+	}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sig)
+
+	err := fn()
+	select {
+	case <-sig:
+	default:
+		return err
+	}
+	// git removes its own half-made worktree on a signal, so this can fail.
+	if gitctl.WorktreeRemove(bareRoot, path, true) != nil {
+		os.RemoveAll(path)
+		gitctl.WorktreePrune(bareRoot)
+	}
+	return errors.New("cancelled, worktree removed")
 }
 
 // CopyEnvFiles copies the default checkout's gitignored local config (.env*,

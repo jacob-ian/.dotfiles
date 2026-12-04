@@ -208,12 +208,18 @@ func checkoutWorktree(bareRoot string, p ghctl.PR, phase chan<- string) (path, n
 	if err := gitctl.FetchBranch(bareRoot, branch); err != nil {
 		return "", "", err
 	}
-	phase <- "creating worktree…"
-	if err := gitctl.WorktreeAdd(bareRoot, path, branch, "", false); err != nil {
+	err = worktree.Guard(bareRoot, path, func() error {
+		phase <- "creating worktree…"
+		if err := gitctl.WorktreeAdd(bareRoot, path, branch, "", false); err != nil {
+			return err
+		}
+		phase <- "copying env files…"
+		worktree.CopyEnvFiles(bareRoot, path)
+		return nil
+	})
+	if err != nil {
 		return "", "", err
 	}
-	phase <- "copying env files…"
-	worktree.CopyEnvFiles(bareRoot, path)
 	return path, "", nil
 }
 
