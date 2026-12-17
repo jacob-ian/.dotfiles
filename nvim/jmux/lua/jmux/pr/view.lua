@@ -2,6 +2,7 @@
 
 local checks = require "jmux.pr.checks"
 local conversation = require "jmux.pr.conversation"
+local details = require "jmux.pr.details"
 local diff = require "jmux.pr.diff"
 local gh = require "jmux.pr.gh"
 local merge = require "jmux.pr.merge"
@@ -411,6 +412,15 @@ function M.view(opts)
 
     -- outside fetch_and_render so expand state survives a refresh.
     local expanded = { pr = true }
+    -- details_open holds each <details> block's own `open` attribute, the
+    -- state it starts in until toggled.
+    local details_open = {}
+    local function is_expanded(id)
+      if expanded[id] ~= nil then
+        return expanded[id]
+      end
+      return details_open[id] or false
+    end
 
     local start_watch
 
@@ -443,22 +453,53 @@ function M.view(opts)
           local function render()
             local lines = vim.list_extend({}, model.header)
             rows_by_id, id_by_row, jump_by_row, reviewer_by_row, check_by_row, subject_by_row = {}, {}, {}, {}, {}, {}
-            local marks = {}
-            -- blank lines stay blank so markdown paragraph breaks survive.
-            local function add_body(src, indent, body_marks)
-              local start = #lines
-              for _, l in ipairs(src) do
-                lines[#lines + 1] = l ~= "" and (indent .. l) or ""
+            local marks, guides = {}, {}
+            details_open = {}
+            -- add_body folds each <details> block into a row of its own that
+            -- toggles like a thread. Blank lines stay blank so markdown
+            -- paragraph breaks survive.
+            local function add_body(owner, src, indent, body_marks, subject_for)
+              local row_of = {}
+              local function place(node, depth)
+                local row = #lines
+                row_of[node.src] = row_of[node.src] or row
+                local s = subject_for(node.src)
+                if s then
+                  subject_by_row[row] = s
+                end
+                if depth > 0 then
+                  guides[#guides + 1] = { row = row, depth = depth }
+                end
+                return row
               end
+              local function walk(nodes, depth, path)
+                for n, node in ipairs(nodes) do
+                  local row = place(node, depth)
+                  if node.children then
+                    local id = ("%s/details/%s%d"):format(owner, path, n)
+                    rows_by_id[id], id_by_row[row] = row, id
+                    details_open[id] = node.open
+                    lines[#lines + 1] = indent .. (is_expanded(id) and "▾ " or "▸ ") .. node.summary
+                    if is_expanded(id) then
+                      walk(node.children, depth + 1, path .. n .. ".")
+                    end
+                  else
+                    lines[#lines + 1] = node.text ~= "" and (indent .. node.text) or ""
+                  end
+                end
+              end
+              walk(details.parse(src), 0, "")
               for _, m in ipairs(body_marks or {}) do
-                marks[#marks + 1] =
-                  { row = start + m.rel, col = m.col + #indent, col_end = m.col_end + #indent, hl = m.hl }
+                local row = row_of[m.rel + 1]
+                if row then
+                  marks[#marks + 1] = { row = row, col = m.col + #indent, col_end = m.col_end + #indent, hl = m.hl }
+                end
               end
             end
             local function emit(b)
               local row = #lines
               rows_by_id[b.id], id_by_row[row] = row, b.id
-              local prefix = expanded[b.id] and "▾ " or "▸ "
+              local prefix = is_expanded(b.id) and "▾ " or "▸ "
               lines[#lines + 1] = prefix .. b.header
               if b.header_mark then
                 local pad = #prefix
@@ -469,35 +510,27 @@ function M.view(opts)
                   hl = b.header_mark.hl,
                 }
               end
-              if expanded[b.id] then
+              if is_expanded(b.id) then
                 if model.jumps[b.id] then
                   jump_by_row[row + 1] = b.id
                 end
                 local bsubj = model.subjects[b.id]
-                for i = 1, #b.body do
-                  local s = (b.line_subjects and b.line_subjects[i]) or bsubj
-                  if s then
-                    subject_by_row[row + i] = s
-                  end
-                end
-                add_body(b.body, "  ", b.body_marks)
+                add_body(b.id, b.body, "  ", b.body_marks, function(i)
+                  return (b.line_subjects and b.line_subjects[i]) or bsubj
+                end)
                 for _, k in ipairs(b.kids) do
                   local krow = #lines
                   rows_by_id[k.id], id_by_row[krow] = krow, k.id
-                  lines[#lines + 1] = "  " .. (expanded[k.id] and "▾ " or "▸ ") .. k.header
-                  if expanded[k.id] then
+                  lines[#lines + 1] = "  " .. (is_expanded(k.id) and "▾ " or "▸ ") .. k.header
+                  if is_expanded(k.id) then
                     if model.jumps[k.id] then
                       jump_by_row[krow + 1] = k.id
                     end
-                    for i = 1, #k.lines do
-                      local s = k.line_subjects and k.line_subjects[i]
-                      if s then
-                        subject_by_row[krow + i] = s
-                      end
-                    end
                     -- three spaces: a four-space indent after a blank line is a
                     -- markdown code block.
-                    add_body(k.lines, "   ", k.line_marks)
+                    add_body(k.id, k.lines, "   ", k.line_marks, function(i)
+                      return k.line_subjects and k.line_subjects[i]
+                    end)
                   end
                 end
               end
@@ -523,6 +556,14 @@ function M.view(opts)
                 priority = 200,
               })
             end
+            -- virtual text, since real indentation would turn the content into
+            -- a markdown code block.
+            for _, g in ipairs(guides) do
+              pcall(vim.api.nvim_buf_set_extmark, buf, ns, g.row, 0, {
+                virt_text = { { ("│ "):rep(g.depth), "NonText" } },
+                virt_text_pos = "inline",
+              })
+            end
 
             panes.reviewers.fill(model.reviewers)
             panes.checks.fill(model.checks)
@@ -546,7 +587,7 @@ function M.view(opts)
             if not id then
               return
             end
-            expanded[id] = not expanded[id] or nil
+            expanded[id] = not is_expanded(id)
             render()
             pcall(vim.api.nvim_win_set_cursor, w, { (rows_by_id[id] or 0) + 1, 0 })
           end
