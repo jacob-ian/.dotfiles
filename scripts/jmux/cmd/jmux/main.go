@@ -144,7 +144,7 @@ func runFzf(cfg repo.Config, args []string) error {
 			scratch.RunItems(cfg)
 			return nil
 		case "pr items":
-			pr.RunItems(args[2:])
+			pr.RunItems(cfg, args[2:])
 			return nil
 		case "pr preview":
 			pr.RunPreview(args[2:])

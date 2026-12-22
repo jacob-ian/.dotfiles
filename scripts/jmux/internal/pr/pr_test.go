@@ -203,11 +203,55 @@ func TestFormatRowsColorsMine(t *testing.T) {
 	theirs.Number, theirs.Title, theirs.HeadRefName, theirs.BaseRefName = 8, "Theirs", "feat/y", "main"
 	theirs.Repository.NameWithOwner = "owner/repo"
 
-	rows := formatRows([]ghctl.SearchResult{mine, theirs})
+	rows := formatRows([]ghctl.SearchResult{mine, theirs}, nil)
 	if want := "\x1b[32m  owner/repo#7  Mine  ·  \x1b[0m\tfeat/x\tmain"; rows[0] != want {
 		t.Errorf("mine row = %q, want %q", rows[0], want)
 	}
 	if want := "  owner/repo#8  Theirs  ·  \tfeat/y\tmain"; rows[1] != want {
 		t.Errorf("their row = %q, want %q", rows[1], want)
+	}
+}
+
+func TestFormatRowsDimsUncloned(t *testing.T) {
+	var cloned, uncloned, mineUncloned ghctl.SearchResult
+	cloned.Number, cloned.Title = 1, "Cloned"
+	cloned.Repository.NameWithOwner = "Owner/Here"
+	uncloned.Number, uncloned.Title = 2, "Uncloned"
+	uncloned.Repository.NameWithOwner = "owner/absent"
+	mineUncloned.Number, mineUncloned.Title, mineUncloned.Mine = 3, "Mine", true
+	mineUncloned.Repository.NameWithOwner = "owner/absent"
+
+	rows := formatRows([]ghctl.SearchResult{cloned, uncloned, mineUncloned}, map[string]bool{"owner/here": true})
+	want := []string{
+		"  Owner/Here#1  Cloned  ·  \t\t",
+		"\x1b[2m  owner/absent#2  Uncloned  ·  \x1b[0m\t\t",
+		"\x1b[2;32m  owner/absent#3  Mine  ·  \x1b[0m\t\t",
+	}
+	for i := range want {
+		if rows[i] != want[i] {
+			t.Errorf("row %d = %q, want %q", i, rows[i], want[i])
+		}
+	}
+}
+
+func TestLocalSlugs(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "legacy-clone")
+	for _, args := range [][]string{
+		{"init", "-q", "--bare", dir},
+		{"-C", dir, "remote", "add", "origin", "git@github.com:Acme/Widgets.git"},
+		{"init", "-q", "--bare", filepath.Join(root, "no-origin")},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	got := localSlugs(repo.Config{ScanRoots: []string{root}})
+	if len(got) != 1 || !got["acme/widgets"] {
+		t.Errorf("localSlugs = %v, want only acme/widgets", got)
 	}
 }
