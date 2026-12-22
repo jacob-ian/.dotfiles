@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"jmux/internal/repo"
 )
 
 func TestIsManagedWorktree(t *testing.T) {
@@ -29,6 +31,37 @@ func TestIsManagedWorktree(t *testing.T) {
 				t.Errorf("IsManagedWorktree(%q) = %v, want %v", tt.path, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRemovePrunesEmptyParents(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	bare, _ := initBareWithWorktrees(t)
+	for _, branch := range []string{"user/team/one", "user/two"} {
+		cmd := exec.Command("git", "worktree", "add", "-q", "-b", branch, branch, "main")
+		cmd.Dir = bare
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git worktree add %s: %v\n%s", branch, err, out)
+		}
+	}
+
+	if _, err := Remove(repo.Config{}, filepath.Join(bare, "user", "team", "one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(bare, "user", "team")); !os.IsNotExist(err) {
+		t.Error("empty parent user/team left behind")
+	}
+	if _, err := os.Stat(filepath.Join(bare, "user", "two")); err != nil {
+		t.Error("sibling worktree user/two was removed")
+	}
+
+	if _, err := Remove(repo.Config{}, filepath.Join(bare, "user", "two")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(bare, "user")); !os.IsNotExist(err) {
+		t.Error("empty parent user left behind")
 	}
 }
 

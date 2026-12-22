@@ -57,6 +57,7 @@ func Remove(cfg repo.Config, path string) (string, error) {
 			return "", fmt.Errorf("failed to remove worktree '%s'", displayName(path, bareRoot))
 		}
 	}
+	pruneEmptyParents(path, bareRoot)
 
 	session.Kill(session.Name(path))
 
@@ -130,7 +131,10 @@ func fastRemove(path, bareRoot string) bool {
 		return false
 	}
 
-	trash := fmt.Sprintf("%s.jmux-trash-%d", path, os.Getpid())
+	// Trash sits at the bare root, not beside the worktree: a slashed branch's
+	// parent directory must be empty for pruneEmptyParents to take it.
+	flat := strings.ReplaceAll(displayName(path, bareRoot), string(filepath.Separator), "-")
+	trash := filepath.Join(bareRoot, fmt.Sprintf("%s.jmux-trash-%d", flat, os.Getpid()))
 	if err := os.Rename(path, trash); err != nil {
 		return false
 	}
@@ -140,6 +144,17 @@ func fastRemove(path, bareRoot string) bool {
 	}
 	spawnDetached("rm", "-rf", trash)
 	return true
+}
+
+// pruneEmptyParents removes the directories a slashed branch name (user/topic)
+// leaves between its worktree and the bare root, stopping at the first in use.
+func pruneEmptyParents(path, bareRoot string) {
+	prefix := bareRoot + string(filepath.Separator)
+	for dir := filepath.Dir(path); strings.HasPrefix(dir, prefix); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil {
+			return
+		}
+	}
 }
 
 // spawnDetached starts a subprocess that survives this process's SIGHUP.
